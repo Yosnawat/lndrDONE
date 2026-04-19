@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "301931110090",
+    "project_id": "ldnr2-e8331",
+    "storage_bucket": "ldnr2-e8331.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:301931110090:android:7f513a4a62e92a00b95e33",
+        "android_client_info": {
+          "package_name": "com.example.lndr"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyABdfNyQED6kox81VIaWFais0Y-X5TDypI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
