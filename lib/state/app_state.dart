@@ -1,28 +1,28 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:cloud_firestore/cloud_firestore.dart'; // 🌟 เพิ่ม import Firestore
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart'; // 🌟 เพิ่ม import FirebaseAuth สำหรับดึง uid ผู้ใช้
 import '../models/machine.dart';
 import '../utils/constants.dart';
 
 class AppState extends ChangeNotifier {
-  List<Machine> machines = []; // ลบข้อมูล Mock ออก เริ่มต้นด้วย List ว่างๆ
+  List<Machine> machines = []; 
   
   int? myMachineId;
   bool showDoneNotification = false;
   String? doneMachineName;
   
   Timer? _timer;
-  StreamSubscription? _machineSub; // ตัวรับส่งข้อมูล Real-time
+  StreamSubscription? _machineSub; 
 
   AppState() {
-    _listenToFirestore(); // เริ่มเชื่อมต่อ Firestore ทันทีที่เปิดแอป
+    _listenToFirestore(); 
     _timer = Timer.periodic(const Duration(seconds: 1), _tick);
   }
 
   // ─── 1. ฟังการเปลี่ยนแปลงจาก Firestore แบบ Real-time ─────────
   void _listenToFirestore() {
     _machineSub = FirebaseFirestore.instance.collection('machines').snapshots().listen((snap) async {
-      // 🌟 ระบบสร้างข้อมูลตั้งต้นอัตโนมัติ (ถ้า Database ยังว่างเปล่า)
       if (snap.docs.isEmpty) {
         await _initializeFirestoreData();
         return;
@@ -32,12 +32,10 @@ class AppState extends ChangeNotifier {
       for (var doc in snap.docs) {
         final data = doc.data();
         
-        // แปลงสถานะจาก Text ใน Database เป็น Enum
         MachineStatus status = MachineStatus.available;
         if (data['status'] == 'inUse') status = MachineStatus.inUse;
         if (data['status'] == 'broken') status = MachineStatus.broken;
 
-        // คำนวณเวลาที่เหลือ (timeLeft) จาก endTime ใน Database
         int? timeLeft;
         if (status == MachineStatus.inUse && data['endTime'] != null) {
           final endTime = (data['endTime'] as Timestamp).toDate();
@@ -47,14 +45,14 @@ class AppState extends ChangeNotifier {
 
         loaded.add(Machine(
           id: int.tryParse(doc.id) ?? data['id'] ?? 0,
-          label: data['name'] ?? data['label'] ?? 'Unknown',          floor: data['floor'] ?? 'B1',
+          label: data['name'] ?? data['label'] ?? 'Unknown',          
+          floor: data['floor'] ?? 'B1',
           status: status,
           timeLeft: timeLeft,
           reportedBy: data['reportedBy'],
         ));
       }
       
-      // เรียงตามหมายเลขเครื่อง
       loaded.sort((a, b) => a.id.compareTo(b.id));
       machines = loaded;
       notifyListeners();
@@ -73,16 +71,14 @@ class AppState extends ChangeNotifier {
         final next = m.timeLeft! - 1;
         
         if (next <= 0) {
-          // ถ้าเครื่องที่ซักเสร็จ เป็นเครื่องของเราเอง
           if (m.id == myMachineId) {
             doneMachineName = m.label;
             showDoneNotification = true;
-            myMachineId = null; // เคลียร์เครื่องที่กำลังใช้งาน
+            myMachineId = null; 
             
-            // สั่งอัปเดต Firebase ให้กลับมา Available (ทำเฉพาะเครื่องเจ้าของเพื่อไม่ให้แย่งกันอัปเดต)
             FirebaseFirestore.instance.collection('machines').doc(m.id.toString()).update({
               'status': 'available',
-              'endTime': FieldValue.delete(), // ลบเวลาออก
+              'endTime': FieldValue.delete(), 
               'reportedBy': FieldValue.delete(),
             });
           }
@@ -96,20 +92,36 @@ class AppState extends ChangeNotifier {
     if (changed) notifyListeners();
   }
 
-  // ─── 3. ฟังก์ชันเริ่มซักผ้า ─────────────────────────────────────
+  // ─── 3. ฟังก์ชันเริ่มซักผ้า (อัปเดตสถานะ + บันทึกประวัติ) ────────
   Future<void> startTimer(int id) async {
     myMachineId = id;
-    // คำนวณเวลาเสร็จสิ้น (เวลาปัจจุบัน + เวลาซัก)
-    final endTime = DateTime.now().add(const Duration(seconds: kCycleDuration));
+    final startTime = DateTime.now();
+    final endTime = startTime.add(const Duration(seconds: kCycleDuration));
     
-    // โยนข้อมูลขึ้น Firebase (UI จะอัปเดตเองอัตโนมัติผ่าน Listener)
+    // 3.1 โยนข้อมูลอัปเดตสถานะเครื่องขึ้น Firebase
     await FirebaseFirestore.instance.collection('machines').doc(id.toString()).update({
       'status': 'inUse',
       'endTime': Timestamp.fromDate(endTime),
     });
+
+    // 🌟 3.2 บันทึกประวัติลงตาราง history
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    // หาเครื่องที่กำลังถูกใช้งาน
+    final m = machines.firstWhere((x) => x.id == id, orElse: () => machines[0]);
+    
+    if (uid != null) {
+      await FirebaseFirestore.instance.collection('history').add({
+        'userId': uid,
+        'machineId': id,
+        'machineName': m.label,
+        'floor': m.floor,
+        'startedAt': Timestamp.fromDate(startTime),
+        'finishedAt': Timestamp.fromDate(endTime), // บันทึกเวลาเสร็จล่วงหน้า
+      });
+    }
   }
 
-  // ─── 4. ฟังก์ชันแจ้งซ่อม (เผื่อหน้า DetailScreen เรียกใช้) ─────
+  // ─── 4. ฟังก์ชันแจ้งซ่อม ───────────────────────────────────────
   Future<void> reportBroken(int id, String note) async {
     await FirebaseFirestore.instance.collection('machines').doc(id.toString()).update({
       'status': 'broken',
@@ -127,7 +139,7 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _timer?.cancel();
-    _machineSub?.cancel(); // ปิดการฟัง Firebase เมื่อปิดแอป
+    _machineSub?.cancel(); 
     super.dispose();
   }
 
